@@ -1,0 +1,794 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>drag man</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: #000;
+      color: #fff;
+      font-family: Arial, sans-serif;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      overflow: hidden;
+    }
+    .wrap {
+      width: min(96vw, 620px);
+      max-height: 100vh;
+      padding: 8px 0;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+    h1 {
+      margin: 0;
+      font-size: clamp(20px, 3vw, 28px);
+      letter-spacing: 1px;
+    }
+    .note {
+      margin: 0;
+      color: #ccc;
+      font-size: 14px;
+    }
+    canvas {
+      width: min(100%, 510px);
+      max-height: 62vh;
+      background: #000;
+      border: 1px solid #9cff2e;
+      display: block;
+      margin: 0 auto;
+      touch-action: none;
+    }
+    .controls {
+      margin-top: 6px;
+      display: grid;
+      grid-template-columns: repeat(3, 72px);
+      gap: 8px;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .btn {
+      width: 72px;
+      height: 72px;
+      border: none;
+      border-radius: 16px;
+      background: #18244f;
+      color: #fff;
+      font-size: 30px;
+      font-weight: bold;
+      touch-action: manipulation;
+    }
+    .btn:active {
+      transform: scale(0.96);
+      background: #25387c;
+    }
+    .empty {
+      visibility: hidden;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>DRAG MAN</h1>
+    <p class="note">白い薬で食べる・黄色い薬で止める版</p>
+    <canvas id="game" width="510" height="578"></canvas>
+
+    <div class="controls">
+      <div class="empty btn"></div>
+      <button class="btn" data-dir="up">▲</button>
+      <div class="empty btn"></div>
+      <button class="btn" data-dir="left">◀</button>
+      <div class="empty btn"></div>
+      <button class="btn" data-dir="right">▶</button>
+      <div class="empty btn"></div>
+      <button class="btn" data-dir="down">▼</button>
+      <div class="empty btn"></div>
+    </div>
+  </div>
+
+  <script>
+    var canvas = document.getElementById('game');
+    var ctx = canvas.getContext('2d');
+
+    var TILE = 34;
+    var ROWS = 17;
+    var COLS = 15;
+    var WARP_ROW = 7;
+
+    var ORIGINAL_MAP = [
+      [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+      [1,0,0,0,0,0,0,1,0,0,0,0,0,0,1],
+      [1,0,1,1,1,0,0,1,0,0,1,1,1,0,1],
+      [1,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+      [1,0,1,1,1,0,1,0,1,0,1,1,1,0,1],
+      [1,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+      [1,1,1,0,1,0,1,1,1,0,1,0,1,1,1],
+      [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+      [1,1,1,0,1,0,1,1,1,0,1,0,1,1,1],
+      [1,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+      [1,1,1,0,1,0,1,1,1,0,1,0,1,1,1],
+      [1,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+      [1,0,1,1,1,0,1,0,1,0,1,1,1,0,1],
+      [1,0,0,0,0,0,1,0,1,0,0,0,0,0,1],
+      [1,0,1,1,1,0,1,0,1,0,1,1,1,0,1],
+      [1,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+      [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]
+    ];
+
+    var map = [];
+    var pelletsRemaining = 0;
+    var freezePills = [];
+    var powerPills = [];
+    var freezeUntil = 0;
+    var powerUntil = 0;
+    var gameOver = false;
+
+    var player = {
+      col: 1,
+      row: 1,
+      x: 1.5 * TILE,
+      y: 1.5 * TILE,
+      radius: TILE * 0.33,
+      speed: 3.2,
+      dx: 0,
+      dy: 0,
+      nextDx: 0,
+      nextDy: 0,
+      targetCol: 1,
+      targetRow: 1,
+      targetX: 1.5 * TILE,
+      targetY: 1.5 * TILE,
+      moving: false
+    };
+
+    var enemy = {
+      col: 13,
+      row: 15,
+      x: 13.5 * TILE,
+      y: 15.5 * TILE,
+      radius: TILE * 0.32,
+      speed: 2.0,
+      dx: 0,
+      dy: 0,
+      targetCol: 13,
+      targetRow: 15,
+      targetX: 13.5 * TILE,
+      targetY: 15.5 * TILE,
+      moving: false
+    };
+
+    function cloneMap() {
+      map = [];
+      for (var r = 0; r < ROWS; r++) {
+        map.push(ORIGINAL_MAP[r].slice());
+      }
+    }
+
+    function selfTest() {
+      if (ORIGINAL_MAP.length !== ROWS) {
+        throw new Error('ROWS mismatch');
+      }
+      if (ORIGINAL_MAP[0].length !== COLS) {
+        throw new Error('COLS mismatch');
+      }
+      if (ORIGINAL_MAP[1][1] !== 0) {
+        throw new Error('Player start must be path');
+      }
+      if (ORIGINAL_MAP[15][13] !== 0) {
+        throw new Error('Enemy start must be path');
+      }
+      if (ORIGINAL_MAP[WARP_ROW][0] !== 0 || ORIGINAL_MAP[WARP_ROW][COLS - 1] !== 0) {
+        throw new Error('Warp row edges must be open');
+      }
+      console.assert(true, 'selfTest passed');
+    }
+
+    function countPellets() {
+      pelletsRemaining = 0;
+      for (var r = 0; r < ROWS; r++) {
+        for (var c = 0; c < COLS; c++) {
+          if (map[r][c] === 0) {
+            pelletsRemaining += 1;
+          }
+        }
+      }
+    }
+
+    function eatPellet(col, row) {
+      if (row < 0 || row >= ROWS || col < 0 || col >= COLS) {
+        return;
+      }
+      if (map[row][col] === 0) {
+        map[row][col] = 2;
+        pelletsRemaining = Math.max(0, pelletsRemaining - 1);
+      }
+    }
+
+    function collectPillCandidates() {
+      var candidates = [];
+      for (var r = 0; r < ROWS; r++) {
+        for (var c = 0; c < COLS; c++) {
+          var isPlayerStart = r === 1 && c === 1;
+          var isEnemyStart = r === 15 && c === 13;
+          if (map[r][c] === 0 && !isPlayerStart && !isEnemyStart) {
+            candidates.push({ col: c, row: r });
+          }
+        }
+      }
+      for (var i = candidates.length - 1; i > 0; i--) {
+        var j = Math.floor(Math.random() * (i + 1));
+        var tmp = candidates[i];
+        candidates[i] = candidates[j];
+        candidates[j] = tmp;
+      }
+      return candidates;
+    }
+
+    function placeRandomPills() {
+      var candidates = collectPillCandidates();
+      freezePills = candidates.slice(0, 3);
+      powerPills = candidates.slice(3, 6);
+    }
+
+    function eatFreezePill(col, row) {
+      for (var i = 0; i < freezePills.length; i++) {
+        if (freezePills[i].col === col && freezePills[i].row === row) {
+          freezePills.splice(i, 1);
+          freezeUntil = performance.now() + 10000;
+          return;
+        }
+      }
+    }
+
+    function eatPowerPill(col, row) {
+      for (var i = 0; i < powerPills.length; i++) {
+        if (powerPills[i].col === col && powerPills[i].row === row) {
+          powerPills.splice(i, 1);
+          powerUntil = performance.now() + 10000;
+          return;
+        }
+      }
+    }
+
+    function isFreezeMode() {
+      return performance.now() < freezeUntil;
+    }
+
+    function isPowerMode() {
+      return performance.now() < powerUntil;
+    }
+
+    function canGo(col, row, dx, dy) {
+      var nextCol = col + dx;
+      var nextRow = row + dy;
+      if (nextRow < 0 || nextRow >= ROWS) {
+        return false;
+      }
+      if (row === WARP_ROW && dy === 0) {
+        if (nextCol < 0) nextCol = COLS - 1;
+        if (nextCol >= COLS) nextCol = 0;
+        return map[nextRow][nextCol] !== 1;
+      }
+      if (nextCol < 0 || nextCol >= COLS) {
+        return false;
+      }
+      return map[nextRow][nextCol] !== 1;
+    }
+
+    function tryStartMove(dx, dy) {
+      if (dx === 0 && dy === 0) {
+        return false;
+      }
+      if (!canGo(player.col, player.row, dx, dy)) {
+        return false;
+      }
+      player.dx = dx;
+      player.dy = dy;
+
+      var nextCol = player.col + dx;
+      var nextRow = player.row + dy;
+      if (player.row === WARP_ROW && dy === 0) {
+        if (nextCol < 0) {
+          nextCol = COLS - 1;
+          player.x = canvas.width + TILE * 0.5;
+          player.y = (WARP_ROW + 0.5) * TILE;
+        }
+        if (nextCol >= COLS) {
+          nextCol = 0;
+          player.x = -TILE * 0.5;
+          player.y = (WARP_ROW + 0.5) * TILE;
+        }
+      }
+      player.targetCol = nextCol;
+      player.targetRow = nextRow;
+      player.targetX = (nextCol + 0.5) * TILE;
+      player.targetY = (nextRow + 0.5) * TILE;
+      player.moving = true;
+      return true;
+    }
+
+    function enemyCanGo(col, row, dx, dy) {
+      var nextCol = col + dx;
+      var nextRow = row + dy;
+      if (nextRow < 0 || nextRow >= ROWS) {
+        return false;
+      }
+      if (row === WARP_ROW && dy === 0) {
+        if (nextCol < 0) nextCol = COLS - 1;
+        if (nextCol >= COLS) nextCol = 0;
+        return map[nextRow][nextCol] !== 1;
+      }
+      if (nextCol < 0 || nextCol >= COLS) {
+        return false;
+      }
+      return map[nextRow][nextCol] !== 1;
+    }
+
+    function tryStartEnemyMove(dx, dy) {
+      if (dx === 0 && dy === 0) {
+        return false;
+      }
+      if (!enemyCanGo(enemy.col, enemy.row, dx, dy)) {
+        return false;
+      }
+      enemy.dx = dx;
+      enemy.dy = dy;
+
+      var nextCol = enemy.col + dx;
+      var nextRow = enemy.row + dy;
+      if (enemy.row === WARP_ROW && dy === 0) {
+        if (nextCol < 0) {
+          nextCol = COLS - 1;
+          enemy.x = canvas.width + TILE * 0.5;
+          enemy.y = (WARP_ROW + 0.5) * TILE;
+        }
+        if (nextCol >= COLS) {
+          nextCol = 0;
+          enemy.x = -TILE * 0.5;
+          enemy.y = (WARP_ROW + 0.5) * TILE;
+        }
+      }
+      enemy.targetCol = nextCol;
+      enemy.targetRow = nextRow;
+      enemy.targetX = (nextCol + 0.5) * TILE;
+      enemy.targetY = (nextRow + 0.5) * TILE;
+      enemy.moving = true;
+      return true;
+    }
+
+    function distanceCells(col1, row1, col2, row2) {
+      return Math.abs(col1 - col2) + Math.abs(row1 - row2);
+    }
+
+    function chooseEnemyDirection() {
+      var options = [
+        { dx: -1, dy: 0 },
+        { dx: 1, dy: 0 },
+        { dx: 0, dy: -1 },
+        { dx: 0, dy: 1 }
+      ];
+      var best = null;
+      var bestScore = Infinity;
+
+      for (var i = 0; i < options.length; i++) {
+        var option = options[i];
+        if (!enemyCanGo(enemy.col, enemy.row, option.dx, option.dy)) {
+          continue;
+        }
+        if (enemy.dx === -option.dx && enemy.dy === -option.dy) {
+          var hasOtherWay = false;
+          for (var k = 0; k < options.length; k++) {
+            var other = options[k];
+            if (other.dx === option.dx && other.dy === option.dy) {
+              continue;
+            }
+            if (enemyCanGo(enemy.col, enemy.row, other.dx, other.dy)) {
+              hasOtherWay = true;
+              break;
+            }
+          }
+          if (hasOtherWay) {
+            continue;
+          }
+        }
+        var nextCol = enemy.col + option.dx;
+        if (enemy.row === WARP_ROW && option.dy === 0) {
+          if (nextCol < 0) nextCol = COLS - 1;
+          if (nextCol >= COLS) nextCol = 0;
+        }
+        var nextRow = enemy.row + option.dy;
+        var score = distanceCells(nextCol, nextRow, player.col, player.row);
+        if (score < bestScore) {
+          bestScore = score;
+          best = option;
+        }
+      }
+      return best;
+    }
+
+    function respawnEnemy() {
+      enemy.col = 13;
+      enemy.row = 15;
+      enemy.x = 13.5 * TILE;
+      enemy.y = 15.5 * TILE;
+      enemy.dx = 0;
+      enemy.dy = 0;
+      enemy.targetCol = 13;
+      enemy.targetRow = 15;
+      enemy.targetX = 13.5 * TILE;
+      enemy.targetY = 15.5 * TILE;
+      enemy.moving = false;
+    }
+
+    function checkEnemyCollision() {
+      var dx = player.x - enemy.x;
+      var dy = player.y - enemy.y;
+      var dist = Math.sqrt(dx * dx + dy * dy);
+      if (dist < player.radius + enemy.radius - 2) {
+        if (isPowerMode()) {
+          respawnEnemy();
+          return;
+        }
+        if (isFreezeMode()) {
+          return;
+        }
+        gameOver = true;
+      }
+    }
+
+    function updateEnemy() {
+      if (isFreezeMode()) {
+        enemy.moving = false;
+        enemy.dx = 0;
+        enemy.dy = 0;
+        return;
+      }
+      if (!enemy.moving) {
+        var best = chooseEnemyDirection();
+        if (best) {
+          tryStartEnemyMove(best.dx, best.dy);
+        }
+        return;
+      }
+      var diffX = enemy.targetX - enemy.x;
+      var diffY = enemy.targetY - enemy.y;
+      var dist = Math.sqrt(diffX * diffX + diffY * diffY);
+      if (dist <= enemy.speed) {
+        enemy.x = enemy.targetX;
+        enemy.y = enemy.targetY;
+        enemy.col = enemy.targetCol;
+        enemy.row = enemy.targetRow;
+        enemy.moving = false;
+        return;
+      }
+      enemy.x += (diffX / dist) * enemy.speed;
+      enemy.y += (diffY / dist) * enemy.speed;
+    }
+
+    function arrivePlayerCell() {
+      player.x = player.targetX;
+      player.y = player.targetY;
+      player.col = player.targetCol;
+      player.row = player.targetRow;
+      eatPellet(player.col, player.row);
+      eatFreezePill(player.col, player.row);
+      eatPowerPill(player.col, player.row);
+      player.moving = false;
+    }
+
+    function updatePlayer() {
+      if (!player.moving) {
+        if (!tryStartMove(player.nextDx, player.nextDy)) {
+          if (!tryStartMove(player.dx, player.dy)) {
+            if (player.dx !== 0 || player.dy !== 0) {
+              var bounceDx = -player.dx;
+              var bounceDy = -player.dy;
+              player.dx = bounceDx;
+              player.dy = bounceDy;
+              player.nextDx = bounceDx;
+              player.nextDy = bounceDy;
+              tryStartMove(bounceDx, bounceDy);
+            }
+          }
+        }
+        return;
+      }
+      var diffX = player.targetX - player.x;
+      var diffY = player.targetY - player.y;
+      var dist = Math.sqrt(diffX * diffX + diffY * diffY);
+      var wantsTurn = (player.nextDx !== 0 || player.nextDy !== 0) && (player.nextDx !== player.dx || player.nextDy !== player.dy);
+      if (wantsTurn && dist < TILE * 0.35 && canGo(player.targetCol, player.targetRow, player.nextDx, player.nextDy)) {
+        arrivePlayerCell();
+        tryStartMove(player.nextDx, player.nextDy);
+        return;
+      }
+      if (dist <= player.speed) {
+        arrivePlayerCell();
+        if (!tryStartMove(player.nextDx, player.nextDy)) {
+          if (!tryStartMove(player.dx, player.dy)) {
+            var bounceDx2 = -player.dx;
+            var bounceDy2 = -player.dy;
+            player.dx = bounceDx2;
+            player.dy = bounceDy2;
+            player.nextDx = bounceDx2;
+            player.nextDy = bounceDy2;
+            tryStartMove(bounceDx2, bounceDy2);
+          }
+        }
+        return;
+      }
+      player.x += (diffX / dist) * player.speed;
+      player.y += (diffY / dist) * player.speed;
+    }
+
+    function update() {
+      if (gameOver) {
+        return;
+      }
+      updatePlayer();
+      updateEnemy();
+      checkEnemyCollision();
+    }
+
+    function drawDots() {
+      for (var r = 0; r < ROWS; r++) {
+        for (var c = 0; c < COLS; c++) {
+          if (map[r][c] !== 0) {
+            continue;
+          }
+          ctx.fillStyle = '#ffe45c';
+          ctx.beginPath();
+          ctx.arc(c * TILE + TILE / 2, r * TILE + TILE / 2, 2.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    function drawCapsule(px, py, bodyColor, glowTemplate, lineColor) {
+      var blink = 0.35 + 0.65 * Math.abs(Math.sin(performance.now() / 220));
+      var w = TILE * 0.48;
+      var h = TILE * 0.26;
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(-0.55);
+      ctx.beginPath();
+      ctx.fillStyle = glowTemplate.replace('ALPHA', String(0.14 + blink * 0.22));
+      ctx.arc(0, 0, TILE * (0.34 + blink * 0.04), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowColor = lineColor;
+      ctx.shadowBlur = 6 + blink * 7;
+      ctx.globalAlpha = 0.45 + blink * 0.55;
+      ctx.fillStyle = bodyColor;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, w / 2, h / 2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = lineColor;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(0, -h / 2 + 1.5);
+      ctx.lineTo(0, h / 2 - 1.5);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawPills() {
+      for (var i = 0; i < freezePills.length; i++) {
+        var pillA = freezePills[i];
+        drawCapsule(pillA.col * TILE + TILE / 2, pillA.row * TILE + TILE / 2, '#ffd84d', 'rgba(255,230,80,ALPHA)', 'rgba(255,245,180,0.95)');
+      }
+      for (var j = 0; j < powerPills.length; j++) {
+        var pillB = powerPills[j];
+        drawCapsule(pillB.col * TILE + TILE / 2, pillB.row * TILE + TILE / 2, '#ffffff', 'rgba(255,255,255,ALPHA)', 'rgba(220,220,220,0.95)');
+      }
+    }
+
+    function drawMaze() {
+      ctx.strokeStyle = '#9cff2e';
+      ctx.lineWidth = 2;
+      for (var r = 0; r < ROWS; r++) {
+        for (var c = 0; c < COLS; c++) {
+          if (map[r][c] !== 1) {
+            continue;
+          }
+          var x = c * TILE;
+          var y = r * TILE;
+          var top = r === 0 || map[r - 1][c] !== 1;
+          var right = c === COLS - 1 || map[r][c + 1] !== 1;
+          var bottom = r === ROWS - 1 || map[r + 1][c] !== 1;
+          var left = c === 0 || map[r][c - 1] !== 1;
+          if (top) { ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + TILE, y); ctx.stroke(); }
+          if (right) { ctx.beginPath(); ctx.moveTo(x + TILE, y); ctx.lineTo(x + TILE, y + TILE); ctx.stroke(); }
+          if (bottom) { ctx.beginPath(); ctx.moveTo(x, y + TILE); ctx.lineTo(x + TILE, y + TILE); ctx.stroke(); }
+          if (left) { ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y + TILE); ctx.stroke(); }
+        }
+      }
+    }
+
+    function drawWarpMarkers() {
+      var cy = WARP_ROW * TILE + TILE / 2;
+      ctx.save();
+      ctx.strokeStyle = '#9cff2e';
+      ctx.fillStyle = '#9cff2e';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(TILE * 0.15, cy); ctx.lineTo(TILE * 0.75, cy); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(TILE * 0.15, cy); ctx.lineTo(TILE * 0.38, cy - 7); ctx.lineTo(TILE * 0.38, cy + 7); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(canvas.width - TILE * 0.75, cy); ctx.lineTo(canvas.width - TILE * 0.15, cy); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(canvas.width - TILE * 0.15, cy); ctx.lineTo(canvas.width - TILE * 0.38, cy - 7); ctx.lineTo(canvas.width - TILE * 0.38, cy + 7); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+
+    function drawEnemy() {
+      var spikes = 10;
+      var outerR = enemy.radius * 1.18;
+      var innerR = enemy.radius * 0.92;
+      var rot = performance.now() / 700;
+      ctx.save();
+      ctx.translate(enemy.x, enemy.y);
+      ctx.rotate(rot);
+      ctx.fillStyle = isPowerMode() ? '#5aa8ff' : (isFreezeMode() ? '#9a9a9a' : '#a83cff');
+      ctx.beginPath();
+      for (var i = 0; i < spikes * 2; i++) {
+        var angle = (Math.PI / spikes) * i;
+        var rr = i % 2 === 0 ? outerR : innerR;
+        var x = Math.cos(angle) * rr;
+        var y = Math.sin(angle) * rr;
+        if (i === 0) { ctx.moveTo(x, y); } else { ctx.lineTo(x, y); }
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      ctx.save();
+      ctx.translate(enemy.x, enemy.y);
+      ctx.fillStyle = isPowerMode() ? '#2f6fff' : (isFreezeMode() ? '#cfcfcf' : '#8a22e6');
+      ctx.beginPath();
+      ctx.arc(0, 0, enemy.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function drawPlayer() {
+      var mouth = 0.22 + Math.abs(Math.sin(performance.now() / 90)) * 0.28;
+      var angle = Math.atan2(player.nextDy || player.dy, (player.nextDx || player.dx) || 0.0001);
+      ctx.save();
+      ctx.translate(player.x, player.y);
+      ctx.rotate(angle);
+      ctx.fillStyle = '#9cff2e';
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, player.radius, mouth, Math.PI * 2 - mouth);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function drawHud() {
+      ctx.fillStyle = '#fff7a8';
+      ctx.font = 'bold 16px Arial';
+      ctx.textAlign = 'left';
+      ctx.fillText('PELLETS ' + pelletsRemaining, 10, 20);
+      if (isFreezeMode()) {
+        var sec1 = Math.ceil((freezeUntil - performance.now()) / 1000);
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#ffe45c';
+        ctx.fillText('FREEZE ' + sec1, canvas.width - 10, 20);
+      }
+      if (isPowerMode()) {
+        var sec2 = Math.ceil((powerUntil - performance.now()) / 1000);
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText('POWER ' + sec2, canvas.width - 10, 40);
+      }
+      if (pelletsRemaining === 0) {
+        ctx.textAlign = 'center';
+        ctx.font = 'bold 26px Arial';
+        ctx.fillStyle = '#fff7a8';
+        ctx.fillText('CLEAR!', canvas.width / 2, 28);
+      }
+      if (gameOver) {
+        ctx.textAlign = 'center';
+        ctx.font = 'bold 28px Arial';
+        ctx.fillStyle = '#ff7aa8';
+        ctx.fillText('GAME OVER', canvas.width / 2, canvas.height / 2 - 8);
+        ctx.font = 'bold 16px Arial';
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText('Press Enter or tap ▲ to restart', canvas.width / 2, canvas.height / 2 + 24);
+      }
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      drawDots();
+      drawPills();
+      drawMaze();
+      drawWarpMarkers();
+      drawEnemy();
+      drawPlayer();
+      drawHud();
+    }
+
+    function resetGame() {
+      cloneMap();
+      player.col = 1;
+      player.row = 1;
+      player.x = 1.5 * TILE;
+      player.y = 1.5 * TILE;
+      player.dx = 0;
+      player.dy = 0;
+      player.nextDx = 0;
+      player.nextDy = 0;
+      player.targetCol = 1;
+      player.targetRow = 1;
+      player.targetX = 1.5 * TILE;
+      player.targetY = 1.5 * TILE;
+      player.moving = false;
+      respawnEnemy();
+      freezeUntil = 0;
+      powerUntil = 0;
+      gameOver = false;
+      countPellets();
+      placeRandomPills();
+      eatPellet(player.col, player.row);
+    }
+
+    function setDirection(dir) {
+      if (gameOver) {
+        if (dir === 'up') {
+          resetGame();
+        }
+        return;
+      }
+      if (dir === 'left') { player.nextDx = -1; player.nextDy = 0; }
+      if (dir === 'right') { player.nextDx = 1; player.nextDy = 0; }
+      if (dir === 'up') { player.nextDx = 0; player.nextDy = -1; }
+      if (dir === 'down') { player.nextDx = 0; player.nextDy = 1; }
+      if (!player.moving) {
+        tryStartMove(player.nextDx, player.nextDy);
+      }
+    }
+
+    function loop() {
+      update();
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    window.addEventListener('keydown', function(e) {
+      if (gameOver && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        resetGame();
+        return;
+      }
+      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') setDirection('left');
+      if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') setDirection('right');
+      if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') setDirection('up');
+      if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') setDirection('down');
+    });
+
+    var buttons = document.querySelectorAll('.btn[data-dir]');
+    for (var b = 0; b < buttons.length; b++) {
+      (function(btn) {
+        function handleInput(e) {
+          e.preventDefault();
+          setDirection(btn.getAttribute('data-dir'));
+        }
+        btn.addEventListener('touchstart', handleInput, { passive: false });
+        btn.addEventListener('mousedown', handleInput);
+        btn.addEventListener('click', handleInput);
+      })(buttons[b]);
+    }
+
+    selfTest();
+    resetGame();
+    draw();
+    loop();
+  </script>
+</body>
+</html>
